@@ -8,10 +8,15 @@ import functools
 import os
 import subprocess
 import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
 
 from utils import logger
 
 ROOT_RUN_NAME = "oled-assistant.turn"
+
+# One background thread sends feedback, so a slow upload never delays an answer.
+_feedback_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="langsmith-feedback")
+_pending_feedback = []
 
 
 def enabled():
@@ -111,14 +116,8 @@ def run_config(features, thread_id=None):
     }
 
 
-def send_feedback(run_id, scores, comment=None):
-    """Attach scores to a traced request and skip scores that are None.
-
-    Numbers and booleans become a score, which LangSmith can average and chart.
-    Strings become a categorical value, such as an answer mode.
-    """
-    if not run_id or not setup():
-        return
+def _post_feedback(run_id, scores, comment):
+    """Upload each score as one feedback entry without extending the trace's retention."""
     client = _shared_client()
     for key, score in scores.items():
         if score is None:
@@ -126,10 +125,23 @@ def send_feedback(run_id, scores, comment=None):
         payload = {"value": score} if isinstance(score, str) else {"score": float(score)}
         try:
             # The root run is its own trace, so `trace_id` equals `run_id`.
-            # Passing `trace_id` also lets the client upload feedback in the background.
-            client.create_feedback(run_id, key=key, trace_id=run_id, comment=comment, **payload)
+            # The SDK default would also extend the trace's retention.
+            client.create_feedback(run_id, key=key, trace_id=run_id, comment=comment,
+                                   extend_trace_retention=False, **payload)
         except Exception as exc:  # noqa: BLE001
             logger.warning("LangSmith feedback %s failed for %s: %s", key, run_id, exc)
+
+
+def send_feedback(run_id, scores, comment=None):
+    """Queue scores for a traced request and skip scores that are None.
+
+    Numbers and booleans become a score, which LangSmith can average and chart.
+    Strings become a categorical value, such as an answer mode.
+    """
+    if not run_id or not setup():
+        return
+    _pending_feedback[:] = [future for future in _pending_feedback if not future.done()]
+    _pending_feedback.append(_feedback_pool.submit(_post_feedback, run_id, dict(scores), comment))
 
 
 def record_outcome(run_id, result):
@@ -161,5 +173,6 @@ def flush(timeout=10):
         # LangGraph hands runs to the client from its own thread pool, so wait for that first.
         wait_for_all_tracers()
         _shared_client().flush(timeout=timeout)
+        wait(list(_pending_feedback), timeout=timeout)
     except Exception as exc:  # noqa: BLE001
         logger.warning("LangSmith flush failed: %s", exc)

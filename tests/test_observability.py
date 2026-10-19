@@ -54,6 +54,20 @@ def test_outcome_feedback_values(monkeypatch):
     assert sent["outcome.max_relevance"] == .82 and sent["outcome.error"] is False
 
 
+def test_feedback_is_sent_in_background_without_extending_retention(monkeypatch):
+    calls = []
+    class FeedbackClient:
+        def create_feedback(self, run_id, **kwargs):
+            calls.append(kwargs)
+    monkeypatch.setattr(observability, "setup", lambda project=None: True)
+    monkeypatch.setattr(observability, "_shared_client", lambda: FeedbackClient())
+    observability.send_feedback("run", {"human.thumbs": 1, "outcome.mode": "RAG", "skipped": None})
+    observability.wait(observability._pending_feedback, timeout=5)
+    assert [call["key"] for call in calls] == ["human.thumbs", "outcome.mode"]
+    assert all(call["extend_trace_retention"] is False for call in calls)
+    assert calls[0]["score"] == 1.0 and calls[1]["value"] == "RAG"
+
+
 def test_invalid_grounding_sends_no_claim_rate():
     from evaluate_agent import feedback_scores
 
