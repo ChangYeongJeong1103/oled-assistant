@@ -40,7 +40,7 @@ Every invocation resets request state, including after refusal, clarification or
 
 ## Observability
 
-With LangSmith on, each graph invocation is one trace named `oled-assistant.turn`. Graph nodes, worker spans, role-named LLM calls and `search_documents` spans appear under it, and the outcome is attached as feedback after `finish`. Tracing only records; it does not change prompts, routing or answers. See [Observability](observability.md).
+Each graph invocation is one LangSmith trace named `oled-assistant.turn`. Graph nodes, worker spans, role-named LLM calls and `search_documents` spans appear under it, and the outcome is attached as feedback after `finish`. Tracing only records; it does not change prompts, routing or answers. See [Observability](observability.md).
 
 ## Conversation interpretation
 

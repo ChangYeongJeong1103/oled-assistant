@@ -18,7 +18,7 @@ Omitting `thread_id` uses a separately compiled stateless graph. A supplied ID r
 - `history`: five bounded user/assistant pairs, including interpreted question and response mode, never prior evidence chunks or traces.
 - `pending_clarification`: unresolved full question and the clarification asked.
 - `run_data`: JSON-safe `AgentRun` snapshot with current evidence, counters and deadline origin; cleared at initialization/completion.
-- `result`: existing answer/source/trace shape plus original/standalone questions. With LangSmith on, the streamed copy also carries `agent.trace_run_id`; the checkpointed result is not modified.
+- `result`: existing answer/source/trace shape plus original/standalone questions. The streamed copy also carries the LangSmith `agent.trace_run_id`; the checkpointed result is not modified.
 
 Nodes restore `AgentRun` with fresh process-local locks. Ledger entries retain text/metadata but omit LangChain Document objects. Clients, retrievers, locks and database connections are never serialized. Node transitions do not renew the deadline. Public calls start new requests; interrupted-call replay is not exposed, so a saved monotonic deadline is never resumed in a new process.
 
@@ -38,7 +38,7 @@ API errors do not enter history or erase a pending clarification. Previous refus
 
 SQLite uses WAL, a busy timeout and the checkpointer's synchronization. Same-thread requests are serialized inside the process to prevent lost history updates. Different threads have independent request state. Retrieval retains the original shared CPU lock. Parallel workers run in a context-copying thread pool so their LangSmith spans stay in the request trace; this does not change their shared ledger or budgets.
 
-Tracing turns on with a LangSmith key and fails open. Uploaded node payloads omit `run_data`, and search spans omit chunk text. LLM spans still contain prompts with questions, history and retrieved text, so the LangSmith workspace must stay private.
+LangSmith tracing fails open: an upload error never changes an answer. Uploaded node payloads omit `run_data`, and search spans omit chunk text. LLM spans still contain prompts with questions, history and retrieved text, so the LangSmith workspace must stay private.
 
 Session files are excluded from git, Docker and Cloud Run upload contexts. Use a persistent volume for container replacement. No cross-user memory, long-term fact store, automatic old-chat discovery or retention job is added. Historical checkpoints can contain question/answer/evidence text; operators should apply an appropriate storage retention policy.
 

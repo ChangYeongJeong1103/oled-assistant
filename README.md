@@ -30,7 +30,7 @@ The answers follow a **Strict RAG** policy: there is no fallback to the model's 
 - **Evaluation Pipeline**: `scripts/evaluate_agent.py` runs any agent configuration on 50 questions and reports false rejections, false acceptances, unsupported claims (graded by an independent judge model), latency, tokens per model, and cost.
 - **LangSmith Observability**: Each question becomes one trace with its graph nodes, workers, LLM calls and searches. Request outcomes, evaluation scores and user ratings are attached as feedback for filtering and review. The local trace and evaluation JSON remain the source of truth. See [Observability](docs/observability.md).
 - **Kubernetes Deployment**: The same Docker image runs on Kubernetes with resource requests/limits, readiness and liveness probes, rolling back through `kubectl rollout undo`, and the API key stored in a Kubernetes Secret.
-- **Public Cloud Demo**: The application is deployed on Google Cloud Run and calls GPT-6-Luna and GPT-6.1-Sol through the OpenAI Responses API.
+- **Public Cloud Demo**: The application is deployed on Google Cloud Run and calls GPT-6-Luna and GPT-6.1-Sol through the OpenAI Responses API. Every demo question is traced in LangSmith and can be rated.
 - **Public Reproduction of an Apple-Internal System**: Because Apple-internal code and data are confidential, this repository independently reproduces the project on a public corpus. See [Apple-Internal Version and This Public Reproduction](#apple-internal-version-and-this-public-reproduction).
 - **Production-Style Vector DB Lifecycle**: In cloud deployment, the image ships with a prebuilt `chroma_db` for fast startup. A missing DB can be built from `data/`; an existing DB that cannot be opened is preserved and requires an explicit rebuild.
 - **Wide Retrieval + BGE Reranking**: Every search retrieves a wider candidate pool, filters it by a per-document relevance threshold, then uses a `BAAI/bge-reranker-base` cross-encoder to select the strongest chunks for the agent.
@@ -122,7 +122,7 @@ In the evaluated OLED question set, PhD-level experts found the optimized Mistra
 - **App Interface**: `Streamlit` was chosen for rapid prototyping and its native support for chat interfaces (`st.chat_message`).
 - **Agent Runtime**: **LangGraph** controls routing, escalation, streaming and session checkpoints. Existing Python tool loops call the OpenAI **Responses API** and enforce budgets, evidence and citation checks. **GPT-6-Luna** is the light model (planner, workers, simple questions) and **GPT-6.1-Sol** the heavy model (complex questions, orchestrator, reviewer).
 - **Apple-Internal Version**: The privacy-first internal version used **Mistral-Nemo 12B via Ollama** on on-premise hardware. Its code and data are confidential and not part of this repository.
-- **Observability**: **LangSmith** tracing reuses the LangGraph run and wraps the OpenAI client. It turns on when a LangSmith key is set, and a LangSmith failure never changes an answer.
+- **Observability**: **LangSmith** tracing reuses the LangGraph run and wraps the OpenAI client. It runs in the deployed app and in the evaluation scripts, and a LangSmith failure never changes an answer.
 - **Retrieval**: Custom retrieval logic performs wide vector search, sigmoid relevance scoring, per-document filtering, and BGE cross-encoder reranking. The agent can only reach it through its `search_documents` tool.
 - **Modular Data Pipeline**: `src/document_pipeline.py` isolates document loading, chunking, embedding, and ChromaDB lifecycle management from `src/retrieval.py`.
 - **Vector Database**: `ChromaDB` is prebuilt into the cloud image for low cold-start latency, then reused at runtime. Existing data is never deleted automatically after an open failure.
@@ -188,7 +188,7 @@ graph TD
 - **Fixed Relevance Filter**: The model only chooses the query. `MIN_DOC_RELEVANCE`, `CANDIDATE_TOP_K`, and `FINAL_TOP_N` stay in Python, so the agent has no way to bypass the filter.
 - **Citation Check**: Each chunk shown to the model gets a stable ID (a hash of file, page, and text). We accept an answer only if every ID it cites was returned in **this** request. Otherwise the errors are sent back so the model can revise.
 - **Budgets Enforced in Python**: A single agent gets 3 searches, 6 LLM calls (including planning and corrections), 2 answer revisions, 90 s per question, and 60 s per API call. The budgets grow with each pattern we enable (the default with routing + workers + reviewer has 4 searches, 19 LLM calls, and 150 s), and all agents working on a question share one budget. We check the deadline before every API attempt, around every search, and right before the final answer is accepted. Transient API errors get one retry, but only if it still fits in the time left. Repeated queries are served from a cache. When a limit is reached, the run stops with a recorded reason and we never force an unverified answer.
-- **Answer Modes**: `RAG`, `NO_ANSWER_IN_DOCS`, `OFF_TOPIC`, and `CLARIFICATION`, plus `ERROR` for API failures or timeouts. The UI also shows live search progress, numbered sources with verified DOI links, and an **Agent Trace** expander (plan, queries, result counts, stop reason). The same traces are appended to `logs/agent_traces.jsonl`. With LangSmith on, each answer also gets a 👍/👎 rating and a `trace_run_id` that links the local record to its trace.
+- **Answer Modes**: `RAG`, `NO_ANSWER_IN_DOCS`, `OFF_TOPIC`, and `CLARIFICATION`, plus `ERROR` for API failures or timeouts. The UI also shows live search progress, numbered sources with verified DOI links, and an **Agent Trace** expander (plan, queries, result counts, stop reason). The same traces are appended to `logs/agent_traces.jsonl`. Each answer also gets a 👍/👎 rating and a `trace_run_id` that links the local record to its LangSmith trace.
 
 ### Conversation behavior
 
@@ -301,7 +301,7 @@ Visit `http://localhost:8502` in your browser.
    OPENAI_API_KEY=sk-...
    ```
 
-   To turn on [LangSmith](https://smith.langchain.com) tracing, add the lines below. Each question is then recorded as one trace with every LLM call and search. The local `logs/agent_traces.jsonl` and evaluation JSON are unchanged.
+   Add your [LangSmith](https://smith.langchain.com) key with the lines below, as in the deployed app. Each question is recorded as one trace with every LLM call and search. The local `logs/agent_traces.jsonl` and evaluation JSON are unchanged.
 
    ```env
    LANGSMITH_TRACING=true
@@ -318,7 +318,7 @@ Visit `http://localhost:8502` in your browser.
    | `eval.*` | Scores from `evaluate_agent.py` and `evaluate_multiturn.py` |
    | `human.thumbs` | The thumbs rating under each answer in the app |
 
-   Conversations are grouped in the LangSmith Threads view by session. See [Observability](docs/observability.md) for the trace layout, data policy and Cloud Run setup.
+   Conversations are grouped in the LangSmith Threads view by session. See [Observability](docs/observability.md) for the trace layout, data policy and the Cloud Run configuration.
 
 4. **Prepare runtime data (required)** This GitHub repository is code-only by default (both `data/` and `chroma_db/` are excluded). To run locally, provide one of the following:
    - a prebuilt `chroma_db/` folder, or

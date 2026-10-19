@@ -47,4 +47,5 @@ EXPOSE 8501
 # Start app
 # ================================
 # OPENAI_API_KEY must be provided at runtime.
-CMD ["streamlit", "run", "src/app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+# The file watcher is off: scanning transformers' lazy modules logs torchvision import errors on every page load.
+CMD ["streamlit", "run", "src/app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.fileWatcherType=none"]
