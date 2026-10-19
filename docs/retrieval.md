@@ -50,7 +50,7 @@ Every `search_documents(query)` call runs these steps:
 1. **Wide vector search**: ChromaDB retrieves `CANDIDATE_TOP_K = 20` candidates using BGE embeddings. Chroma ranks by L2 distance internally, which costs us nothing: the sigmoid is monotonic in similarity and similarity is monotonic in distance, so the top-k by distance is exactly the top-k by relevance.
 2. **Relevance conversion**: every candidate is scored on the relevance scale.
 3. **Document filtering**: candidates with `relevance >= MIN_DOC_RELEVANCE` (0.50) survive.
-4. **BGE reranking**: if more than `FINAL_TOP_N = 4` documents survive, `BAAI/bge-reranker-base` rescores each query-document pair and keeps the strongest 4.
+4. **BGE reranking**: if more than `FINAL_TOP_N = 4` documents survive, `BAAI/bge-reranker-base` rescores each query-document pair and keeps the strongest 4. With LangSmith on, the `search_documents` span records each returned chunk's relevance and reranker score, plus the time spent waiting for the shared CPU lock.
 5. **Return to the agent**: the final chunks get stable IDs and go into the request's evidence ledger. If nothing survives, the tool returns `no_relevant_documents` together with the best relevance it saw, and the agent decides whether a reworded search is worth trying.
 
 This improves recall compared with fixed top-4 retrieval while keeping each tool result compact and high precision.

@@ -19,6 +19,7 @@ import time
 from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, OpenAI
 
 import config
+import observability
 from agent_prompts import (
     PLAN_INSTRUCTIONS,
     PLAN_SCHEMA,
@@ -255,8 +256,13 @@ class AgentAssistant:
     def __init__(self, retriever, client=None):
         self.retriever = retriever
         self.search_tool = SearchTool(retriever)
-        # Disable SDK retries so `respond()` can keep every retry inside the request deadline.
-        self.client = client if client is not None else OpenAI(timeout=config.AGENT_API_TIMEOUT_SECONDS, max_retries=0)
+        # Only the client created here is wrapped for LangSmith; test clients stay untouched.
+        self.traced = False
+        if client is None:
+            # Disable SDK retries so `respond()` can keep every retry inside the request deadline.
+            client = OpenAI(timeout=config.AGENT_API_TIMEOUT_SECONDS, max_retries=0)
+            client, self.traced = observability.wrap_openai_client(client)
+        self.client = client
         self.parallel = config.AGENT_PARALLEL_SEARCH
         if config.AGENT_ROUTING:
             self.light_model = config.AGENT_LIGHT_MODEL
@@ -307,6 +313,10 @@ class AgentAssistant:
         for attempt in range(config.AGENT_API_RETRIES + 1):
             run.check_deadline(f"{role} call")
             kwargs["timeout"] = min(config.AGENT_API_TIMEOUT_SECONDS, run.time_left())
+            if self.traced:
+                # Only the LangSmith wrapper accepts this argument; a plain OpenAI client would reject it.
+                kwargs["langsmith_extra"] = {"name": f"openai.{role}",
+                                             "metadata": {"role": role, "attempt": attempt}}
             try:
                 response = self.client.responses.create(**kwargs)
                 break

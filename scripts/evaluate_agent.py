@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.join(PROJECT_ROOT, "src"))
 from openai import OpenAI  # noqa: E402
 
 import config  # noqa: E402
+import observability  # noqa: E402
 from utils import estimate_cost_usd  # noqa: E402
 
 QUESTIONS_FILE = os.path.join(PROJECT_ROOT, "eval", "questions.json")
@@ -109,6 +110,7 @@ def run_agent(agent, question, thread_id=None):
         "parallel_turns": report.get("parallel_turns", 0),
         "stop_reason": report.get("stop_reason", ""),
         "trace": report.get("trace", []),
+        "trace_run_id": report.get("trace_run_id"),
         "original_question": result.get("original_question", question),
         "standalone_question": result.get("standalone_question", question),
     }
@@ -515,6 +517,8 @@ def evaluate(args):
         wanted = set(args.ids.split(","))
         questions = [q for q in questions if q["id"] in wanted]
 
+    # Evaluation traces go to their own LangSmith project, separate from app traffic.
+    observability.setup(project=os.getenv("LANGSMITH_EVAL_PROJECT", "oled-assistant-eval"))
     agent = build_agent(args.engine, args.session_db)
     client = None if args.no_judge else OpenAI()
 
@@ -578,8 +582,38 @@ def evaluate(args):
     print("\nPairs:", json.dumps(output["pairs"], indent=1))
     print(f"\nJudge cost (not part of agent cost): ${output['judge_cost_usd']}")
     print(f"Saved {path} (public, no chunk text) and {raw_path} (local only)")
+
+    # The JSON files above stay the official result; LangSmith receives a copy of each run's scores.
+    # TODO: Also send feedback from --rejudge if LangSmith comparison proves useful.
+    comment = f"{args.label or 'run'} / {output['config']['judge_policy'] or 'no judge'}"
+    for record in records:
+        observability.send_feedback(record.get("trace_run_id"), feedback_scores(record), comment=comment)
+    observability.flush()
     if hasattr(agent, "close"):
         agent.close()
+
+
+def feedback_scores(record):
+    """Map one scored record to LangSmith feedback keys.
+
+    Each rate uses the same population as `summarize()`, so a score is None where that metric does not apply.
+    An invalid grounding judgment sends no claim rate, because the claims it did extract would look like 0% unsupported.
+    """
+    answerable = record["expected_mode"] == "RAG"
+    answered = record["mode"] == "RAG"
+    claims = record["claim_count"]
+    # Same fallback as `summarize()` for older records without the field.
+    grounding_valid = record.get("grounding_valid",
+                                 bool(claims) and not record.get("claim_extraction_errors"))
+    return {
+        "eval.mode_correct": record["mode_correct"],
+        "eval.false_rejection": record["false_rejection"] if answerable else None,
+        "eval.false_acceptance": record["false_acceptance"] if not answerable else None,
+        "eval.unsupported_claim_rate": (record["unsupported_claims"] / claims
+                                        if answered and claims and grounding_valid else None),
+        "eval.key_point_coverage": record["key_points_covered"] if answered else None,
+        "eval.source_hit": record["source_hit"],
+    }
 
 
 def evaluation_manifest(questions_path):

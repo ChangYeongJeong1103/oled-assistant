@@ -1,5 +1,6 @@
 # Core Framework
-streamlit>=1.28.0
+# 1.37 adds st.feedback, used for answer ratings when LangSmith is on.
+streamlit>=1.37.0
 # LangGraph 1.x requires langchain-core 1.x.
 # Keep the existing community retrieval integrations; only the text splitter import moves packages.
 langchain-core>=1.4.7,<2.0.0
@@ -9,6 +10,8 @@ langgraph==1.2.12
 langgraph-checkpoint-sqlite==3.1.1
 # The agent and the evaluator call the Responses API directly (tested on 1.109.1)
 openai>=1.109.1,<2.0.0
+# LangSmith tracing; active when LANGSMITH_TRACING and LANGSMITH_API_KEY are set (tested on 0.14.7).
+langsmith>=0.14.7,<1.0.0
 
 # Vector Store & Embeddings
 chromadb>=0.4.0

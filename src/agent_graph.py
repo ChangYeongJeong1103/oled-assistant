@@ -13,6 +13,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
 import config
+import observability
 from agent_runtime import AgentAssistant, AgentRun
 from agent_team import answer_with_team
 from agent_tools import AgentStop
@@ -199,7 +200,9 @@ class GraphAgentAssistant(AgentAssistant):
         if use_memory and (not isinstance(thread_id, str) or not thread_id.strip()):
             raise ValueError("thread_id must be a non-empty string")
         graph = self.session_graph if use_memory else self.graph
-        cfg = {"recursion_limit": 12}
+        # The whole request becomes one LangSmith trace when tracing is on.
+        cfg = {"recursion_limit": 12,
+               **observability.run_config(self.features(), thread_id if use_memory else None)}
         if use_memory:
             cfg["configurable"] = {"thread_id": thread_id}
         lock = self._thread_lock(thread_id) if use_memory else threading.Lock()
@@ -209,7 +212,13 @@ class GraphAgentAssistant(AgentAssistant):
                 if kind == "custom":
                     yield {"type": "event", "data": data}
                 elif kind == "updates" and "finish" in data:
-                    yield {"type": "result", "data": data["finish"]["result"]}
+                    result = data["finish"]["result"]
+                    if observability.enabled():
+                        # Copy so the checkpointed state keeps its original result.
+                        # The ID links the local JSONL trace and evaluation records to LangSmith.
+                        result = {**result, "agent": {**result["agent"], "trace_run_id": str(cfg["run_id"])}}
+                        observability.record_outcome(cfg["run_id"], result)
+                    yield {"type": "result", "data": result}
 
     def query(self, question, on_event=None, thread_id=None):
         result = None

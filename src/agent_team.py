@@ -16,7 +16,9 @@ Every function receives the shared `AgentAssistant` and per-request `AgentRun`, 
 """
 
 import json
-from concurrent.futures import ThreadPoolExecutor
+
+from langsmith import traceable
+from langsmith.utils import ContextThreadPoolExecutor
 
 import config
 from agent_prompts import (
@@ -78,8 +80,17 @@ def _findings_handler(run, role):
     return handle
 
 
+def _worker_span_inputs(inputs):
+    """Record the worker number and sub-questions; the agent and run objects are not serialized."""
+    return {"worker": inputs["number"], "subquestions": inputs["subquestions"]}
+
+
+@traceable(name="worker", process_inputs=_worker_span_inputs)
 def _run_worker(agent, run, number, subquestions, earlier_reports):
-    """Research one group of sub-questions in a fresh context and return a report."""
+    """Research one group of sub-questions in a fresh context and return a report.
+
+    The decorator groups each worker's LLM calls and searches under one LangSmith span when tracing is on.
+    """
     role = f"worker{number}"
     model = agent.light_model
     run.record("worker_start", role=role, model=model, subquestions=subquestions)
@@ -138,7 +149,8 @@ def answer_with_team(agent, run):
     else:
         # Independent workers overlap LLM calls.
         # Their local CPU searches still run one at a time through `SearchTool`.
-        with ThreadPoolExecutor(max_workers=len(groups)) as pool:
+        # This pool copies the caller's context so worker LLM calls stay inside the request's LangSmith trace.
+        with ContextThreadPoolExecutor(max_workers=len(groups)) as pool:
             futures = [
                 pool.submit(_run_worker, agent, run, number, group, [])
                 for number, group in enumerate(groups, 1)

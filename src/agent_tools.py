@@ -11,6 +11,9 @@ import hashlib
 import os
 import re
 import threading
+import time
+
+from langsmith import traceable
 
 from source_registry import describe_source
 
@@ -98,6 +101,23 @@ class EvidenceLedger:
 # ================================
 # search_documents tool
 # ================================
+def _search_span_inputs(inputs):
+    """Record only the query; the tool object and ledger are not serialized."""
+    return {"query": inputs.get("query")}
+
+
+def _search_span_outputs(response):
+    """Record retrieval numbers and chunk IDs without chunk text.
+
+    The full text is already visible in the LLM span that receives the tool result.
+    """
+    fields = ("chunk_id", "title", "page", "relevance", "reranker_score", "is_new")
+    return {
+        **{key: value for key, value in response.items() if key != "results"},
+        "results": [{key: item.get(key) for key in fields} for item in response["results"]],
+    }
+
+
 class SearchTool:
     """Wrap the Retriever as the agent's only search tool."""
 
@@ -108,15 +128,23 @@ class SearchTool:
         # Concurrent searches therefore run one at a time behind this lock.
         self._lock = threading.Lock()
 
+    @traceable(run_type="tool", name="search_documents",
+               process_inputs=_search_span_inputs, process_outputs=_search_span_outputs)
     def search(self, query: str, ledger: EvidenceLedger) -> dict:
         """Retrieve, filter and rerank one query.
 
         Every returned chunk is added to the request ledger.
         The response contains the status, maximum candidate relevance, filter threshold and final chunk records.
         Maximum relevance is retained even when no candidate survives so the agent can decide whether a rewritten search may help.
+        `lock_wait_s` separates time spent waiting for another worker's search from the search itself.
+        The decorator records a LangSmith span only when tracing is on.
         """
+        wait_started = time.monotonic()
         with self._lock:
-            return self._search(query, ledger)
+            lock_wait = time.monotonic() - wait_started
+            response = self._search(query, ledger)
+        response["lock_wait_s"] = round(lock_wait, 3)
+        return response
 
     def _search(self, query, ledger):
         candidates = self.retriever.retrieve_candidates(query)
@@ -154,7 +182,9 @@ class SearchTool:
                 "doc": doc,
             }
             is_new = ledger.add(chunk_id, entry)
-            response["results"].append({**entry, "is_new": is_new})
+            # The reranker score is kept for tracing only; the model view selects its own fields.
+            response["results"].append({**entry, "is_new": is_new,
+                                        "reranker_score": candidate.get("reranker_score")})
         return response
 
 

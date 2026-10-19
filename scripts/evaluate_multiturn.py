@@ -15,8 +15,10 @@ from openai import OpenAI
 from evaluate_agent import (
     PROJECT_ROOT, QUESTIONS_FILE, RAW_RESULTS_DIR, RESULTS_DIR, JUDGE_MODEL,
     JUDGE_REASONING_EFFORT, JUDGE_POLICY, add_scores, build_agent, evaluation_manifest, estimate_cost_usd,
-    judge_answer, public_copy, run_question, summarize, write_json,
+    feedback_scores, judge_answer, public_copy, run_question, summarize, write_json,
 )
+# `evaluate_agent` adds `src/` to the import path, so this import must follow it.
+import observability  # noqa: E402
 
 DATASET = os.path.join(PROJECT_ROOT, "eval", "conversations_v2.json")
 INTERPRETATION_SCHEMA = {
@@ -87,6 +89,8 @@ def main():
     with open(QUESTIONS_FILE, encoding="utf-8") as f:
         references = {q["id"]: q for q in json.load(f)["questions"]}
     client = None if args.no_judge else OpenAI()
+    # Evaluation traces go to their own LangSmith project, separate from app traffic.
+    observability.setup(project=os.getenv("LANGSMITH_EVAL_PROJECT", "oled-assistant-eval"))
     records = []
     with tempfile.TemporaryDirectory(prefix="oled-eval-") as folder:
         agent = build_agent("graph", os.path.join(folder, "sessions.sqlite"))
@@ -122,6 +126,14 @@ def main():
     write_json(os.path.join(RAW_RESULTS_DIR, name), output)
     write_json(os.path.join(RESULTS_DIR, name), public_copy(output))
     print(json.dumps(output["conversation_metrics"], indent=2))
+
+    # The JSON files above stay the official result; LangSmith receives a copy of each turn's scores.
+    comment = f"multiturn / {output['config']['judge_policy'] or 'no judge'}"
+    for record in records:
+        interpretation = record.get("interpretation") or {}
+        scores = {**feedback_scores(record), "eval.interpretation_correct": interpretation.get("correct")}
+        observability.send_feedback(record.get("trace_run_id"), scores, comment=comment)
+    observability.flush()
 
 
 if __name__ == "__main__":

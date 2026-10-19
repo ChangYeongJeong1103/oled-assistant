@@ -28,6 +28,7 @@ The answers follow a **Strict RAG** policy: there is no fallback to the model's 
 - **Multi-Model Routing and Multi-Agent Patterns**: The planner rates how complex a question is, Python sends easy questions to the light model and hard ones to the heavy model, and a failed light run can escalate once in a fresh context. The orchestrator-worker and reviewer share the same ledger and budgets. In our tests, workers improved multi-step retrieval while the reviewer caught answers that only covered related facts, so both are on by default.
 - **Verified Source Links**: Answers list the cited paper titles with DOI links that were verified against Crossref (`src/source_registry.json`). Titles and URLs always come from this registry, so the model never writes them itself.
 - **Evaluation Pipeline**: `scripts/evaluate_agent.py` runs any agent configuration on 50 questions and reports false rejections, false acceptances, unsupported claims (graded by an independent judge model), latency, tokens per model, and cost.
+- **LangSmith Observability**: Each question becomes one trace with its graph nodes, workers, LLM calls and searches. Request outcomes, evaluation scores and user ratings are attached as feedback for filtering and review. The local trace and evaluation JSON remain the source of truth. See [Observability](docs/observability.md).
 - **Kubernetes Deployment**: The same Docker image runs on Kubernetes with resource requests/limits, readiness and liveness probes, rolling back through `kubectl rollout undo`, and the API key stored in a Kubernetes Secret.
 - **Public Cloud Demo**: The application is deployed on Google Cloud Run and calls GPT-6-Luna and GPT-6.1-Sol through the OpenAI Responses API.
 - **Public Reproduction of an Apple-Internal System**: Because Apple-internal code and data are confidential, this repository independently reproduces the project on a public corpus. See [Apple-Internal Version and This Public Reproduction](#apple-internal-version-and-this-public-reproduction).
@@ -114,13 +115,14 @@ In the evaluated OLED question set, PhD-level experts found the optimized Mistra
 
 ## Tech Stack
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg) ![Streamlit](https://img.shields.io/badge/Streamlit-1.31%2B-FF4B4B.svg) ![OpenAI](https://img.shields.io/badge/OpenAI-Responses_API-10a37f.svg) ![LangGraph](https://img.shields.io/badge/LangGraph-1.2.12-1C3C3C.svg) ![Cloud Run](https://img.shields.io/badge/Google_Cloud-Cloud_Run-4285F4.svg) ![Kubernetes](https://img.shields.io/badge/Kubernetes-Deployment-326CE5.svg) ![ChromaDB](https://img.shields.io/badge/Vector_DB-ChromaDB-orange.svg) ![License](https://img.shields.io/badge/License-MIT-green.svg)
+![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg) ![Streamlit](https://img.shields.io/badge/Streamlit-1.37%2B-FF4B4B.svg) ![OpenAI](https://img.shields.io/badge/OpenAI-Responses_API-10a37f.svg) ![LangGraph](https://img.shields.io/badge/LangGraph-1.2.12-1C3C3C.svg) ![LangSmith](https://img.shields.io/badge/LangSmith-Tracing-1C3C3C.svg) ![Cloud Run](https://img.shields.io/badge/Google_Cloud-Cloud_Run-4285F4.svg) ![Kubernetes](https://img.shields.io/badge/Kubernetes-Deployment-326CE5.svg) ![ChromaDB](https://img.shields.io/badge/Vector_DB-ChromaDB-orange.svg) ![License](https://img.shields.io/badge/License-MIT-green.svg)
 
 ### Architecture Choices
 
 - **App Interface**: `Streamlit` was chosen for rapid prototyping and its native support for chat interfaces (`st.chat_message`).
 - **Agent Runtime**: **LangGraph** controls routing, escalation, streaming and session checkpoints. Existing Python tool loops call the OpenAI **Responses API** and enforce budgets, evidence and citation checks. **GPT-6-Luna** is the light model (planner, workers, simple questions) and **GPT-6.1-Sol** the heavy model (complex questions, orchestrator, reviewer).
 - **Apple-Internal Version**: The privacy-first internal version used **Mistral-Nemo 12B via Ollama** on on-premise hardware. Its code and data are confidential and not part of this repository.
+- **Observability**: **LangSmith** tracing reuses the LangGraph run and wraps the OpenAI client. It turns on when a LangSmith key is set, and a LangSmith failure never changes an answer.
 - **Retrieval**: Custom retrieval logic performs wide vector search, sigmoid relevance scoring, per-document filtering, and BGE cross-encoder reranking. The agent can only reach it through its `search_documents` tool.
 - **Modular Data Pipeline**: `src/document_pipeline.py` isolates document loading, chunking, embedding, and ChromaDB lifecycle management from `src/retrieval.py`.
 - **Vector Database**: `ChromaDB` is prebuilt into the cloud image for low cold-start latency, then reused at runtime. Existing data is never deleted automatically after an open failure.
@@ -186,7 +188,7 @@ graph TD
 - **Fixed Relevance Filter**: The model only chooses the query. `MIN_DOC_RELEVANCE`, `CANDIDATE_TOP_K`, and `FINAL_TOP_N` stay in Python, so the agent has no way to bypass the filter.
 - **Citation Check**: Each chunk shown to the model gets a stable ID (a hash of file, page, and text). We accept an answer only if every ID it cites was returned in **this** request. Otherwise the errors are sent back so the model can revise.
 - **Budgets Enforced in Python**: A single agent gets 3 searches, 6 LLM calls (including planning and corrections), 2 answer revisions, 90 s per question, and 60 s per API call. The budgets grow with each pattern we enable (the default with routing + workers + reviewer has 4 searches, 19 LLM calls, and 150 s), and all agents working on a question share one budget. We check the deadline before every API attempt, around every search, and right before the final answer is accepted. Transient API errors get one retry, but only if it still fits in the time left. Repeated queries are served from a cache. When a limit is reached, the run stops with a recorded reason and we never force an unverified answer.
-- **Answer Modes**: `RAG`, `NO_ANSWER_IN_DOCS`, `OFF_TOPIC`, and `CLARIFICATION`, plus `ERROR` for API failures or timeouts. The UI also shows live search progress, numbered sources with verified DOI links, and an **Agent Trace** expander (plan, queries, result counts, stop reason). The same traces are appended to `logs/agent_traces.jsonl`.
+- **Answer Modes**: `RAG`, `NO_ANSWER_IN_DOCS`, `OFF_TOPIC`, and `CLARIFICATION`, plus `ERROR` for API failures or timeouts. The UI also shows live search progress, numbered sources with verified DOI links, and an **Agent Trace** expander (plan, queries, result counts, stop reason). The same traces are appended to `logs/agent_traces.jsonl`. With LangSmith on, each answer also gets a 👍/👎 rating and a `trace_run_id` that links the local record to its trace.
 
 ### Conversation behavior
 
@@ -271,6 +273,9 @@ docker run -p 8502:8501 -e OPENAI_API_KEY="your-api-key-here" \
 docker run -p 8502:8501 -e OPENAI_API_KEY="your-api-key-here" \
   -e AGENT_ROUTING=false -e AGENT_WORKERS=0 -e AGENT_REVIEWER=false \
   oled-assistant                                                # cheapest: Luna only
+docker run -p 8502:8501 -e OPENAI_API_KEY="your-api-key-here" \
+  -e LANGSMITH_TRACING=true -e LANGSMITH_API_KEY="your-langsmith-key" \
+  oled-assistant                                                # with LangSmith tracing
 ```
 
 Visit `http://localhost:8502` in your browser.
@@ -295,6 +300,25 @@ Visit `http://localhost:8502` in your browser.
    ```env
    OPENAI_API_KEY=sk-...
    ```
+
+   To turn on [LangSmith](https://smith.langchain.com) tracing, add the lines below. Each question is then recorded as one trace with every LLM call and search. The local `logs/agent_traces.jsonl` and evaluation JSON are unchanged.
+
+   ```env
+   LANGSMITH_TRACING=true
+   LANGSMITH_API_KEY=lsv2_...
+   LANGSMITH_PROJECT=oled-assistant              # app traces
+   LANGSMITH_EVAL_PROJECT=oled-assistant-eval    # evaluation traces and score feedback
+   ```
+
+   Each trace carries feedback that LangSmith can filter, chart and route to annotation queues without extra code:
+
+   | Feedback key | Source |
+   |---|---|
+   | `outcome.*` | Answer mode, stop reason, route, escalation and top relevance of every request |
+   | `eval.*` | Scores from `evaluate_agent.py` and `evaluate_multiturn.py` |
+   | `human.thumbs` | The thumbs rating under each answer in the app |
+
+   Conversations are grouped in the LangSmith Threads view by session. See [Observability](docs/observability.md) for the trace layout, data policy and Cloud Run setup.
 
 4. **Prepare runtime data (required)** This GitHub repository is code-only by default (both `data/` and `chroma_db/` are excluded). To run locally, provide one of the following:
    - a prebuilt `chroma_db/` folder, or
@@ -402,6 +426,7 @@ oled-assistant/
 │   ├── source_registry.json # Generated by scripts/build_source_registry.py
 │   ├── document_pipeline.py # Document loading/chunking/vector DB lifecycle
 │   ├── config.py         # Configuration & Hyperparameters
+│   ├── observability.py  # LangSmith tracing and evaluation feedback
 │   └── utils.py          # Logging & Helper Functions
 ├── scripts/              # Tuning & Validation Utilities
 │   ├── measure_relevance_distribution.py  # Relevance distribution measurement
@@ -431,6 +456,7 @@ oled-assistant/
 │   ├── system_design.md  # State, memory and concurrency contracts
 │   ├── upgrade_validation.md # Upgrade results, audits and reproducibility
 │   ├── agent_engine.md   # Agent design, limits, evaluation
+│   ├── observability.md  # LangSmith traces, feedback, feedback-driven updates
 │   ├── retrieval.md      # Relevance scale, filter, reranker
 │   ├── hyperparameter.md # Hyperparameter Tuning Guide
 │   ├── llm_comparison.md # LLM Comparison Results
@@ -452,6 +478,7 @@ oled-assistant/
 - [Agent Engine](docs/agent_engine.md)
 - [System Design](docs/system_design.md)
 - [Upgrade Validation](docs/upgrade_validation.md)
+- [Observability](docs/observability.md)
 - [Retrieval](docs/retrieval.md)
 - [Hyperparameter Tuning](docs/hyperparameter.md)
 - [LLM Comparison](docs/llm_comparison.md)
@@ -461,6 +488,7 @@ oled-assistant/
 - Split the research tool loop into smaller graph nodes only when needed. Preserve writer context when moving review feedback into graph edges.
 - Move workers to `Send` and reducers after baseline behavior is validated.
 - Use Postgres checkpoints and authenticated conversation selection when multiple app instances share sessions.
+- Review accumulated user ratings periodically and release updates only for repeated causes that pass the full evaluation. Ratings are collected, not applied automatically, because prompts, thresholds and routing are shared by every request. See [Feedback-driven updates](docs/observability.md#feedback-driven-updates).
 
 ### LLM Fine-Tuning (Next Phase)
 

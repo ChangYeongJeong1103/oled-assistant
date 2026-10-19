@@ -187,7 +187,7 @@ All limits apply per user question and are shared by every agent working on it.
 `GraphAgentAssistant.query()` returns `answer`, `mode`, `relevance_score` (the best relevance seen in any search), and `retrieval_metadata`, plus:
 
 - `sources`: a numbered list of the cited chunks with registry title, URL, and page
-- `agent`: features, plan, route, escalation, worker reports, review rounds, trace, stop reason, usage, cited evidence, and all retrieved evidence for private failure analysis
+- `agent`: features, plan, route, escalation, worker reports, review rounds, trace, stop reason, usage, cited evidence, and all retrieved evidence for private failure analysis, plus `trace_run_id` when LangSmith is on
 - `original_question` and `standalone_question`: the input and interpreted intent; also recorded in `agent`
 
 | Stop reason | User-facing mode |
@@ -198,7 +198,7 @@ All limits apply per user question and are shared by every agent working on it.
 | `insufficient_evidence`, `llm_budget_exhausted`, `deadline_exceeded`, `revision_limit`, `review_failed` | `NO_ANSWER_IN_DOCS` |
 | `api_error`, `api_timeout` | `ERROR` |
 
-In the UI, the sidebar shows the active models and features, `st.status` shows live progress, and each answer gets numbered sources and an **Agent Trace** expander listing every step and the role that took it. Events from parallel workers are queued and shown once the workers finish, because Streamlit can only be updated from the main thread. The same trace is appended to `logs/agent_traces.jsonl`.
+In the UI, the sidebar shows the active models and features, `st.status` shows live progress, and each answer gets numbered sources and an **Agent Trace** expander listing every step and the role that took it. Events from parallel workers are queued and shown once the workers finish, because Streamlit can only be updated from the main thread. The same trace is appended to `logs/agent_traces.jsonl`. With LangSmith on, the run is also traced there and each answer shows a 👍/👎 rating that locks after one choice. See [Observability](observability.md).
 
 ## Evaluation
 
@@ -219,6 +219,8 @@ Each run is saved twice. `eval/results/raw/` keeps cited evidence and the comple
 `--rejudge FILE` grades saved single-turn or multi-turn answers without rerunning the agent. Multi-turn rejudging refreshes interpretation metrics as well as grounding. Its conversation rubric defaults to the saved hash; `--dataset eval/conversations_v2.json` explicitly selects the corrected rubric. New multi-turn agent runs default to v2, while v1 and its measured results are retained. Rejudged files separate `engine_manifest` (original execution) from `judge_manifest` (current grader and rubric); original result files remain unchanged.
 
 Invalid or missing v3 answer quotes are recorded as extraction errors rather than model hallucinations. Empty or invalid extraction also makes `grounding_evaluation_complete=false`; an unsupported rate of zero alone is not sufficient to pass the evaluation-validity gate. Live results reported below and in the upgrade report retain their original judge policy.
+
+With LangSmith on, evaluation traces go to a separate project and each record's scores are attached to its trace as `eval.*` feedback after the result files are saved. An answer with invalid grounding sends no claim rate. The result JSON stays the official record.
 
 ## Results: model routing and multi-agent patterns
 

@@ -51,13 +51,15 @@ The targeted-repeat manifest has a different corpus SQLite file hash (`8ee87689.
 
 After the measured runs, failure diagnostics were strengthened without changing answer behavior: an existing ChromaDB is no longer deleted after a generic open failure, and private results now keep the complete retrieved ledger even when the final mode is `NO_ANSWER_IN_DOCS`. Future evaluations use `separate_grounding_coverage_v3`, which prevents expected points from entering claim extraction and requires every extracted claim to quote the answer. The raw v2 measurements above remain unchanged.
 
+LangSmith tracing was also added after the measured runs. It records traces and feedback only; the model's tool view, prompts and routing are unchanged, and the offline call-sequence comparisons run with tracing off. See [Observability](observability.md).
+
 The v3 evaluator is checked offline, not yet measured with a live judge in this patch. An empty extraction or an invalid/missing v3 answer quote makes `grounding_valid=false` for the answer. Summaries expose `grounding_invalid_answers` and `grounding_evaluation_complete`; a low unsupported rate is not a passed grounding gate when extraction is incomplete. A valid automated grounding evaluation requires `grounding_evaluation_complete=true` and `judge_extraction_errors=0`. These fields describe evaluation validity, not proof that all claims are correct.
 
 `eval/conversations.json` remains the frozen v1 rubric. `eval/conversations_v2.json` is the default for new multi-turn runs: it preserves all user turns and mode labels, and corrects only the `clarify/3` reference intent and interpretation criterion. The earlier 20/21 interpretation result belongs to v1 and is not a measured v2 result.
 
 The dependency fixture compares chunk text/metadata, candidate order and relevance rounded to seven decimals, filter survivors, and reranked output. Old dependencies: LangChain 0.2.17, community 0.2.19, core 0.2.43, text-splitters 0.2.4. New dependencies: community 0.4.2, core 1.6.9, text-splitters 1.1.3. Chroma 1.5.9 was held constant. Both result files have SHA-256 `9a122375d6dcf07527c570f2b313f428ceee4a3fa8c3fb451d447277f5684bc0`. This proves compatibility on the fixture, not full-corpus BGE ranking parity. `scripts/check_retrieval_compat.py` makes the check reproducible.
 
-The 27 tests cover:
+The 35 tests cover:
 
 - Exact legacy/graph model-call payload sequence for simple/heavy routes, off-topic exit, citation correction, review revision and light-to-heavy escalation.
 - Team revision returns to the same writer; the two workers are not restarted.
@@ -70,6 +72,7 @@ The 27 tests cover:
 - Grounding and coverage receive separate inputs; missing v3 quotes and empty extractions cannot pass the evaluation-validity gate.
 - Saved single-turn and multi-turn rejudging preserves original files, agent answers/latency/cost and execution metadata while refreshing judge metrics and costs.
 - Conversation v2 preserves user turns and mode labels; historical rubric selection uses the saved hash, and missing raw evidence is rejected before API calls.
+- LangSmith hooks stay off without a key, never reach fake clients, keep chunk text and `run_data` out of uploads, link `trace_run_id` to the root run, send no claim rate for invalid grounding, and accept one rating per answer.
 
 ## Reproduce offline checks
 

@@ -11,6 +11,7 @@ from agent_runtime import save_trace
 from agent_graph import GraphAgentAssistant
 from uuid import uuid4
 import config
+import observability
 from utils import format_time
 
 # Page Configuration
@@ -105,12 +106,21 @@ def render_trace(trace):
             st.markdown(f"⚠️ {who}{event_type}")
 
 
-def render_message_extras(metadata=None, sources=None, trace=None):
-    """Render sources and the `"Agent Trace"` and `"Analysis Details"` expanders.
+def send_user_feedback(trace_run_id):
+    """Send the thumbs rating stored under this answer's widget key to LangSmith."""
+    rating = st.session_state.get(f"feedback_{trace_run_id}")
+    if rating is not None:
+        # `st.feedback("thumbs")` stores 1 for thumbs up and 0 for thumbs down.
+        observability.send_feedback(trace_run_id, {"human.thumbs": rating})
+
+
+def render_message_extras(metadata=None, sources=None, trace=None, trace_run_id=None):
+    """Render sources, the `"Agent Trace"` and `"Analysis Details"` expanders and the rating widget.
 
     Streamlit draws chat messages through the history loop on every rerun and through the input block immediately after submission.
     A new message would appear without expanders until the next rerun if only the history path rendered them.
     This shared function keeps both paths identical and prevents that first-render issue.
+    The rating widget appears only when the answer was traced to LangSmith.
     """
     if sources:
         # Answers cite `[n]` inline, so sources appear directly below the answer.
@@ -123,6 +133,12 @@ def render_message_extras(metadata=None, sources=None, trace=None):
     if metadata:
         with st.expander("Analysis Details"):
             st.json(metadata)
+    if trace_run_id:
+        # The key is tied to the trace, so the selected rating survives reruns.
+        key = f"feedback_{trace_run_id}"
+        # Lock the widget after one rating, because each change would otherwise create another feedback entry.
+        st.feedback("thumbs", key=key, disabled=st.session_state.get(key) is not None,
+                    on_change=send_user_feedback, args=(trace_run_id,))
 
 # Cache the agent so the embedding model, vector store and reranker load once per server process.
 @st.cache_resource
@@ -288,6 +304,7 @@ for message in st.session_state.messages:
             metadata=message.get("metadata"),
             sources=message.get("sources"),
             trace=message.get("trace"),
+            trace_run_id=message.get("trace_run_id"),
         )
 
 
@@ -405,12 +422,15 @@ if prompt:
         # Store sources as plain dictionaries instead of Document objects to keep chat history small.
         live_sources = result["sources"] if mode == "RAG" else None
         live_trace = result["agent"]["trace"]
+        # Present only when LangSmith tracing is on.
+        trace_run_id = result["agent"].get("trace_run_id")
 
         # Render expanders immediately instead of waiting for the next Streamlit rerun.
         render_message_extras(
             metadata=live_metadata,
             sources=live_sources,
             trace=live_trace,
+            trace_run_id=trace_run_id,
         )
 
         # Save to history so the same message keeps showing on later reruns.
@@ -420,4 +440,5 @@ if prompt:
             "metadata": live_metadata,
             "sources": live_sources,
             "trace": live_trace,
+            "trace_run_id": trace_run_id,
         })

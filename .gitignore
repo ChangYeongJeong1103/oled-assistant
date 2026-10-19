@@ -50,6 +50,9 @@ sessions/
 # eval/results/ are published
 eval/results/raw/
 
+# Questions taken from user feedback stay private until reviewed
+eval/questions_feedback*.json
+
 # Testing / coverage
 .pytest_cache/
 .coverage

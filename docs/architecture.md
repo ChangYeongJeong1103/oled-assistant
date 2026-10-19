@@ -34,9 +34,13 @@ flowchart TD
 |---|---|
 | Session | Last five user/assistant pairs, unresolved clarification |
 | Request | Original/standalone question, plan, ledger, cache, counters, deadline, trace |
-| Process | Model client, retriever/model weights, locks, SQLite connection |
+| Process | Model client, retriever/model weights, locks, SQLite connection, LangSmith client |
 
 Every invocation resets request state, including after refusal, clarification or error. Previous answers never populate the new evidence ledger. Clients, locks and model objects are not checkpoint state.
+
+## Observability
+
+With LangSmith on, each graph invocation is one trace named `oled-assistant.turn`. Graph nodes, worker spans, role-named LLM calls and `search_documents` spans appear under it, and the outcome is attached as feedback after `finish`. Tracing only records; it does not change prompts, routing or answers. See [Observability](observability.md).
 
 ## Conversation interpretation
 
