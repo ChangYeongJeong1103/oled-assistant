@@ -16,10 +16,11 @@ import json
 import threading
 import time
 
-from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, OpenAI
+from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, OpenAIError
 
 import config
 import observability
+import openai_auth
 from agent_prompts import (
     PLAN_INSTRUCTIONS,
     PLAN_SCHEMA,
@@ -260,7 +261,7 @@ class AgentAssistant:
         self.traced = False
         if client is None:
             # Disable SDK retries so `respond()` can keep every retry inside the request deadline.
-            client = OpenAI(timeout=config.AGENT_API_TIMEOUT_SECONDS, max_retries=0)
+            client = openai_auth.make_openai_client(timeout=config.AGENT_API_TIMEOUT_SECONDS, max_retries=0)
             client, self.traced = observability.wrap_openai_client(client)
         self.client = client
         self.parallel = config.AGENT_PARALLEL_SEARCH
@@ -331,6 +332,9 @@ class AgentAssistant:
                 if exc.status_code != 429 and exc.status_code < 500:
                     raise stop from exc  # e.g. bad request or auth error, a retry would fail the same way
             except APIError as exc:
+                raise AgentStop("api_error", f"{role}: {exc}") from exc
+            except OpenAIError as exc:
+                # Not an APIError: e.g. the WIF identity token could not be read from the metadata server.
                 raise AgentStop("api_error", f"{role}: {exc}") from exc
 
             if attempt == config.AGENT_API_RETRIES or run.time_left() <= retry_pause + 2:

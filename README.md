@@ -127,6 +127,7 @@ In the evaluated OLED question set, PhD-level experts found the optimized Mistra
 - **Modular Data Pipeline**: `src/document_pipeline.py` isolates document loading, chunking, embedding, and ChromaDB lifecycle management from `src/retrieval.py`.
 - **Vector Database**: `ChromaDB` is prebuilt into the cloud image for low cold-start latency, then reused at runtime. Existing data is never deleted automatically after an open failure.
 - **Container Orchestration**: The same Docker image also runs on Kubernetes (`k8s/oled-assistant.yaml`): a Deployment with resource requests/limits and readiness/liveness probes, a Service for access, and the API key injected from a Kubernetes Secret.
+- **Keyless OpenAI Auth on Cloud Run**: The deployed service stores no OpenAI API key. It runs as a dedicated service account, and `src/openai_auth.py` uses OpenAI **Workload Identity Federation** to exchange that account's Google ID token for a short-lived OpenAI token. The mapped OpenAI service account may only call the Responses API. Local, Docker and Kubernetes runs still use `OPENAI_API_KEY`.
 
 ---
 
@@ -427,6 +428,7 @@ oled-assistant/
 │   ├── document_pipeline.py # Document loading/chunking/vector DB lifecycle
 │   ├── config.py         # Configuration & Hyperparameters
 │   ├── observability.py  # LangSmith tracing and evaluation feedback
+│   ├── openai_auth.py    # OpenAI client: workload identity on Cloud Run, API key locally
 │   └── utils.py          # Logging & Helper Functions
 ├── scripts/              # Tuning & Validation Utilities
 │   ├── measure_relevance_distribution.py  # Relevance distribution measurement

@@ -8,8 +8,9 @@ langchain-community==0.4.2
 langchain-text-splitters==1.1.3
 langgraph==1.2.12
 langgraph-checkpoint-sqlite==3.1.1
-# The agent and the evaluator call the Responses API directly (tested on 1.109.1)
-openai>=1.109.1,<2.0.0
+# The agent and the evaluator call the Responses API directly.
+# 3.65 adds workload identity federation, used on Cloud Run instead of an API key.
+openai>=3.65.0,<4.0.0
 # LangSmith tracing; active when LANGSMITH_TRACING and LANGSMITH_API_KEY are set (tested on 0.14.7).
 langsmith>=0.14.7,<1.0.0
 

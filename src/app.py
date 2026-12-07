@@ -5,13 +5,13 @@ Every question goes through GraphAgentAssistant with per-session memory.
 """
 import streamlit as st
 import time
-import os
 from retrieval import build_retriever
 from agent_runtime import save_trace
 from agent_graph import GraphAgentAssistant
 from uuid import uuid4
 import config
 import observability
+import openai_auth
 from utils import format_time
 
 # Page Configuration
@@ -147,9 +147,10 @@ def get_agent():
 
 
 try:
-    if not os.environ.get("OPENAI_API_KEY"):
+    if not openai_auth.credentials_available():
         st.error(
-            "❌ OPENAI_API_KEY not found. Set it in your environment or `.env` file before running the app."
+            "❌ OpenAI credentials not found. Set OPENAI_API_KEY in your environment or `.env` file, "
+            "or set OPENAI_IDENTITY_PROVIDER_ID and OPENAI_SERVICE_ACCOUNT_ID for workload identity."
         )
         st.stop()
     assistant = get_agent()

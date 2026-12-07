@@ -68,7 +68,7 @@ The evaluation scripts send their traces to `LANGSMITH_EVAL_PROJECT`, so app tra
 
 ## Cloud Run
 
-The deployed service reads the key from the Secret Manager secret `langsmith-api-key`, and its runtime account has access to it, as for `openai-api-key`. `LANGSMITH_TRACING=true` and `LANGSMITH_PROJECT=oled-assistant` are set as environment variables. The setup was:
+The deployed service reads the key from the Secret Manager secret `langsmith-api-key`, and its runtime service account `oled-assistant-sa` has access to it. OpenAI itself needs no secret, because the service authenticates with workload identity federation. `LANGSMITH_TRACING=true` and `LANGSMITH_PROJECT=oled-assistant` are set as environment variables. The setup was:
 
 ```bash
 printf '%s' "lsv2_..." | gcloud secrets create langsmith-api-key --data-file=-

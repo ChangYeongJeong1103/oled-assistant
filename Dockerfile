@@ -46,6 +46,6 @@ EXPOSE 8501
 # ================================
 # Start app
 # ================================
-# OPENAI_API_KEY must be provided at runtime.
+# OpenAI auth is provided at runtime: workload identity env vars on Cloud Run, or OPENAI_API_KEY locally.
 # The file watcher is off: scanning transformers' lazy modules logs torchvision import errors on every page load.
 CMD ["streamlit", "run", "src/app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.fileWatcherType=none"]
